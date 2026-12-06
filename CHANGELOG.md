@@ -15,6 +15,20 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   parameters, `measure`).
 - The `analysis` extra (plasma-plots, for `takeout.analysis.instabilities`) and the
   "Instabilities and waves" example.
+- `takeout.catalog`: a catalogue of simulation runs, one JSON record per run (`RunRecord`:
+  study, preset, parameters, code versions and commits from the files' provenance, date,
+  host, command, files with sizes and SHA-256, scalars, access and DOI). `register` writes
+  a run's `manifest.json` and record and uploads it; `search` and `build_table` (Parquet)
+  query the records; `fetch` copies a run into a local mirror with rclone (or from a local
+  directory) and checks its checksums; `open` returns its datasets; `publish` records a
+  DOI. The catalogue, mirror and remote default to `TAKEOUT_CATALOG`, `TAKEOUT_MIRROR` and
+  `TAKEOUT_REMOTE`. The `catalog` extra (pandas, pyarrow), the `takeout runs` command and
+  the "Run catalogue" example.
+
+### Fixed
+
+- `git_hash` (and so `provenance`) reports `"unknown"` for a package installed in a
+  virtual environment that a checkout ignores, instead of the checkout's commit.
 
 ## [0.1.0] - 2026-11-25
 

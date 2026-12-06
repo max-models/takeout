@@ -226,12 +226,20 @@ def git_hash(path: str | Path) -> str:
     -------
     str
         The commit hash, with ``-dirty`` appended when tracked files are modified, or
-        ``"unknown"`` outside a git checkout (an installed wheel).
+        ``"unknown"`` outside a git checkout (an installed wheel, also one in a
+        virtual environment the checkout ignores, such as its ``.venv``).
     """
     directory = Path(path).resolve()
     if directory.is_file():
         directory = directory.parent
     try:
+        ignored = subprocess.run(
+            ["git", "-C", str(directory), "check-ignore", "-q", str(directory)],
+            capture_output=True,
+            timeout=10,
+        )
+        if ignored.returncode == 0:
+            return "unknown"
         commit = subprocess.run(
             ["git", "-C", str(directory), "rev-parse", "HEAD"],
             capture_output=True,
