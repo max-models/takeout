@@ -31,13 +31,15 @@ dependencies = [
 ]
 # takeout.analysis.instabilities: growth detection, Penrose and the kinetic dispersion relation
 optional-dependencies.analysis = [ "plasma-plots>=0.3.0" ]
+# takeout.catalog: the run table (search) and its Parquet file (build_table)
+optional-dependencies.catalog = [ "pandas", "pyarrow" ]
 optional-dependencies.dev = [
   "jupyterlab",
   "pre-commit",
   "pyproject-fmt",
   "pyright",
   "ruff",
-  "takeout[analysis,docs,test]",
+  "takeout[analysis,catalog,docs,test]",
 ]
 optional-dependencies.docs = [
   "griffe",
@@ -49,9 +51,12 @@ optional-dependencies.docs = [
   "pandas",
   # the docs figures: interactive Plotly web figures in the site's colours
   "plasma-plots[web]>=0.2.5",
+  # the "Run catalogue" example
+  "takeout[catalog]",
 ]
-optional-dependencies.test = [ "pytest", "pytest-cov", "takeout[analysis]" ]
+optional-dependencies.test = [ "pytest", "pytest-cov", "takeout[analysis,catalog]" ]
 urls.Source = "https://github.com/max-models/takeout"
+scripts.takeout = "takeout.cli:main"
 
 [project.entry-points."scope_profiler.opt_in_tags"]
 takeout = "takeout"

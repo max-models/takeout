@@ -5,7 +5,9 @@
 - :mod:`takeout.field_map`: gridded external fields in the same coordinates and units,
   read, written and interpolated (:class:`~takeout.field_map.FieldMap`);
 - :mod:`takeout.analysis`: analyses of model output (instabilities, waves, rotating
-  frames), imported by submodule.
+  frames), imported by submodule;
+- :mod:`takeout.catalog`: a catalogue of simulation runs (records in git, files in a
+  bucket read with rclone and a local mirror), imported as a submodule.
 """
 
 from importlib.metadata import PackageNotFoundError, version

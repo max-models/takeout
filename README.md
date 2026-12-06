@@ -25,7 +25,12 @@ datasets with fixed names, dims and units:
 - **analyses** (`takeout.analysis`): functions of these datasets that do
   not need the code that ran: the detection and naming of instabilities
   (with the `analysis` extra), the ion-acoustic dispersion relation, the
-  dominant wave of E x B runs and rotating frames.
+  dominant wave of E x B runs and rotating frames;
+- **a run catalogue** (`takeout.catalog`, with the `catalog` extra): one
+  JSON record per simulation run in git (parameters, code commits, files
+  and checksums, key numbers), a Parquet table to search, and the run’s
+  files fetched with rclone into a local mirror and opened as datasets;
+  also on the command line, `takeout runs ...`.
 
 picnic and beamtracer write and read these layouts, and other codes’
 readers (SAPIC’s) produce them, so plots, diagnostics and code-to-code

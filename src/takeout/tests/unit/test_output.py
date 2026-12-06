@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -209,6 +210,14 @@ def test_provenance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert provenance("")["git_hash"] == "unknown"
     monkeypatch.setattr(output.subprocess, "run", _missing_git)
     assert git_hash(Path(output.__file__)) == "unknown"
+
+
+def test_an_ignored_directory_of_a_checkout_has_no_commit(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text(".venv/\n")
+    installed = tmp_path / ".venv" / "site-packages" / "package"
+    installed.mkdir(parents=True)
+    assert git_hash(installed) == "unknown"
 
 
 def test_moment_units() -> None:
