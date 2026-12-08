@@ -4,6 +4,9 @@
   moments, marker samples, provenance), its validator and netCDF files;
 - :mod:`takeout.field_map`: gridded external fields in the same coordinates and units,
   read, written and interpolated (:class:`~takeout.field_map.FieldMap`);
+- :mod:`takeout.beam_markers`: the markers one beam code hands to the next (positions,
+  velocities, particles per second, charge states, beamlets) and the placement of a
+  beamline in a machine (:class:`~takeout.beam_markers.Placement`);
 - :mod:`takeout.analysis`: analyses of model output (instabilities, waves, rotating
   frames), imported by submodule;
 - :mod:`takeout.catalog`: a catalogue of simulation runs (records in git, files in a
@@ -15,6 +18,16 @@ from importlib.metadata import PackageNotFoundError, version
 import scope_profiler as sp
 
 from takeout._profiling import PROFILE_TAGS
+from takeout.beam_markers import (
+    BEAM_MARKERS_FORMAT,
+    Placement,
+    beam_markers,
+    check_beam_markers,
+    kinetic_energy,
+    read_beam_markers,
+    validate_beam_markers,
+    write_beam_markers,
+)
 from takeout.field_map import FIELD_MAP_FORMAT, FieldMap, validate_field_map
 from takeout.output import (
     AXES,
@@ -34,21 +47,29 @@ from takeout.output import (
 
 __all__ = [
     "AXES",
+    "BEAM_MARKERS_FORMAT",
     "FIELD_MAP_FORMAT",
     "FORMAT",
     "FRAMES",
     "PROVENANCE",
     "FieldMap",
     "FormatError",
+    "Placement",
+    "beam_markers",
     "check",
+    "check_beam_markers",
+    "kinetic_energy",
     "marker_samples",
     "moment_units",
     "parse_frame_axes",
     "provenance",
     "read",
+    "read_beam_markers",
     "validate",
+    "validate_beam_markers",
     "validate_field_map",
     "write",
+    "write_beam_markers",
 ]
 
 try:
