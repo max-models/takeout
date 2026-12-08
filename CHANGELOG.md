@@ -5,6 +5,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `import takeout` no longer loads xarray (and pandas, some 70 MB and half a second per
+  process): its modules import it on first use (`takeout._lazy.lazy_module`), so a code
+  that never writes or reads a dataset, or an MPI rank that does not, does not pay for it.
+
 ### Added
 
 - `takeout.beam_markers`: the layout of the markers one beam code hands to the next

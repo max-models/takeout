@@ -35,16 +35,21 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import scope_profiler as sp
-import xarray as xr
 from methodcard import ConvergenceProblem, method
 from scipy.interpolate import RegularGridInterpolator
 
 from takeout._common import AXES, FormatError, check_coordinates, check_frame
+from takeout._lazy import lazy_module
 from takeout._profiling import PROFILE_TAGS
+
+if TYPE_CHECKING:
+    import xarray as xr
+else:
+    xr = lazy_module("xarray")
 
 __all__ = ["FIELD_MAP_FORMAT", "OUTSIDE", "FieldMap", "validate_field_map"]
 

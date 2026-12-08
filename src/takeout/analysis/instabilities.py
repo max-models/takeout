@@ -73,15 +73,20 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import xarray as xr
 from plasma_plots.analysis import detect_growth, dominant_mode, penrose_criterion
 from plasma_plots.theory.kinetic import Maxwellian, electrostatic_growth
 from scipy import constants
 
 from takeout._common import AXES
+from takeout._lazy import lazy_module
+
+if TYPE_CHECKING:
+    import xarray as xr
+else:
+    xr = lazy_module("xarray")
 
 __all__ = [
     "COUPLED",
