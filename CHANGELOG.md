@@ -7,6 +7,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `takeout.beam_markers`: the layout of the markers one beam code hands to the next
+  (beamtracer's and picnic's neutrals at the port, read by freeofcharge): `beam_markers`
+  builds the dataset (positions, velocities, particles per second, power, charge states,
+  optional beamlet indices; the particle mass and the classical or relativistic energy in
+  the attributes), `validate_beam_markers` and `check_beam_markers` check it,
+  `write_beam_markers` and `read_beam_markers` store it as netCDF. `Placement` maps the
+  beamline frame to a machine's and back, travels with placed markers as attributes and
+  samples a field of the machine along the beamline (`field_in_beamline`, for a
+  `FieldMap`). The "Beam markers" example.
 - `takeout.analysis`: the analyses of picnic's post-processing, moved here as functions of
   datasets without picnic: `instabilities` (`instability_report`, `populations` and the
   report's classes, reading an instability record), `exb` (`dominant_mode`),
