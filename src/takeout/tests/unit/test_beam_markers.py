@@ -153,6 +153,9 @@ def test_markers_round_trip_through_netcdf(tmp_path: Path) -> None:
     data = _markers(beamlet=np.arange(7), placement=placement, source="test")
     path = write_beam_markers(data, tmp_path / "port.nc")
     back = read_beam_markers(path)
+    # netCDF3 as well: scipy's engine has no unicode strings
+    nc3 = write_beam_markers(data, tmp_path / "port3.nc", engine="scipy")
+    xr.testing.assert_identical(read_beam_markers(nc3, engine="scipy"), back)
     assert validate_beam_markers(back) == []
     for name in ("position", "velocity", "weight", "power", "beamlet"):
         np.testing.assert_array_equal(back[name], data[name])

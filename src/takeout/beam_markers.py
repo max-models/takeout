@@ -480,7 +480,13 @@ def write_beam_markers(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> Path:
         The path written.
     """
     path = Path(path)
-    check_beam_markers(ds).to_netcdf(path, **kwargs)
+    out = check_beam_markers(ds)
+    # bytes, not unicode: netCDF3 (scipy's engine) has no unicode strings
+    out = out.assign(state=out["state"].astype("S"))
+    out = out.assign_coords(component=out["component"].astype("S"))
+    # nor lists of strings as attributes: the state names joined by commas
+    out.attrs["states"] = ",".join(out.attrs["states"])
+    out.to_netcdf(path, **kwargs)
     return path
 
 
@@ -501,10 +507,14 @@ def read_beam_markers(path: str | Path, **kwargs: Any) -> xr.Dataset:
     """
     with xr.open_dataset(path, **kwargs) as opened:
         dataset = opened.load()
-    # netCDF stores a list of one name as a string and the strings as objects
+    # the state names joined by commas (`write_beam_markers`), the strings as bytes
     if "states" in dataset.attrs:
-        states = np.atleast_1d(dataset.attrs["states"])
-        dataset.attrs["states"] = [str(name) for name in states]
+        states = dataset.attrs["states"]
+        if isinstance(states, (str, bytes)):
+            states = (states.decode() if isinstance(states, bytes) else states).split(
+                ","
+            )
+        dataset.attrs["states"] = [str(name) for name in np.atleast_1d(states)]
     for name in _PLACEMENT[:3]:
         key = f"placement_{name}"
         if key in dataset.attrs:
