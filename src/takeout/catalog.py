@@ -44,9 +44,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import xarray as xr
-
+from takeout._lazy import lazy_module
 from takeout.output import _code_version, _source, git_hash
+
+if TYPE_CHECKING:
+    import xarray as xr
+else:
+    xr = lazy_module("xarray")
 
 if TYPE_CHECKING:
     import pandas as pd

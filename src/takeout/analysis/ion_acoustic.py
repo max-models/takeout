@@ -18,10 +18,18 @@ speeds.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
-import xarray as xr
 from scipy.optimize import root
 from scipy.special import wofz
+
+from takeout._lazy import lazy_module
+
+if TYPE_CHECKING:
+    import xarray as xr
+else:
+    xr = lazy_module("xarray")
 
 __all__ = ["dielectric", "ion_acoustic_root", "measure", "plasma_dispersion"]
 

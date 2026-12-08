@@ -74,11 +74,10 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from importlib import metadata, util
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import scope_profiler as sp
-import xarray as xr
 
 from takeout._common import (
     AXES,
@@ -88,7 +87,13 @@ from takeout._common import (
     check_frame,
     parse_frame_axes,
 )
+from takeout._lazy import lazy_module
 from takeout._profiling import PROFILE_TAGS
+
+if TYPE_CHECKING:
+    import xarray as xr
+else:
+    xr = lazy_module("xarray")
 
 __all__ = [
     "AXES",
