@@ -22,10 +22,11 @@ datasets with fixed names, dims and units:
 - **field maps** (`takeout.field_map`): external fields on a grid
   (magnet and coil maps, fields computed offline), read, written and
   interpolated multilinearly to any position;
-- **beam markers** (`takeout.beam_markers`): the markers one beam code hands to the next
-  (positions, velocities, particles per second, charge states, beamlets), their validator
-  and the placement of a beamline in a machine (`Placement`), which also samples a field
-  of the machine along the beamline;
+- **beam markers** (`takeout.beam_markers`): the markers one beam code
+  hands to the next (positions, velocities, particles per second, charge
+  states, beamlets), their validator and the placement of a beamline in
+  a machine (`Placement`), which also samples a field of the machine
+  along the beamline;
 - **analyses** (`takeout.analysis`): functions of these datasets that do
   not need the code that ran: the detection and naming of instabilities
   (with the `analysis` extra), the ion-acoustic dispersion relation, the
