@@ -498,7 +498,6 @@ def test_an_impactx_beam_monitor() -> None:
     # an exact drift: every marker 0.3 m further along its straight line, at the time
     # the reference particle takes for it
     position, velocity = markers["position"].values, markers["velocity"].values
-    plane = position[0].mean()
     with h5py.File(path, "r") as h5:
         beta = h5["/data/3/particles/beam"].attrs["beta_ref"]
     expected = position + velocity * 0.3 / (beta * C)
