@@ -7,6 +7,8 @@
 - :mod:`takeout.beam_markers`: the markers one beam code hands to the next (positions,
   velocities, particles per second, charge states, beamlets) and the placement of a
   beamline in a machine (:class:`~takeout.beam_markers.Placement`);
+- :mod:`takeout.openpmd`: the beam markers and the marker samples as openPMD files, for
+  the codes that read openPMD (ImpactX, WarpX), imported as a submodule;
 - :mod:`takeout.analysis`: analyses of model output (instabilities, waves, rotating
   frames), imported by submodule;
 - :mod:`takeout.catalog`: a catalogue of simulation runs (records in git, files in a
