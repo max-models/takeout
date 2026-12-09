@@ -3,7 +3,9 @@ r"""Beam markers: the particles one beam code hands to the next, and where they 
 A beamline code (beamtracer's rays, picnic's tracked markers) ends at a plane, the
 port of a tokamak for instance; the code after it (freeofcharge's deposition) starts
 there. What crosses is a set of markers, each a stream of particles: a position, a
-velocity, the particles per second it stands for and its charge state.
+velocity, the particles per second it stands for and its charge state. The same layout
+carries the fast ions a beam leaves in a plasma (freeofcharge's births, handed to an
+orbit or hybrid code), with their flux label and pitch.
 :func:`beam_markers` builds the dataset, :func:`validate_beam_markers` lists what a
 dataset gets wrong, :func:`check_beam_markers` raises on it, and
 :func:`write_beam_markers` and :func:`read_beam_markers` store it as netCDF.
@@ -13,13 +15,24 @@ The layout:
 - dims ``marker`` (no coordinate values) and ``component`` (``"x", "y", "z"``);
 - ``position`` (``m``) and ``velocity`` (``m/s``) on ``(component, marker)``;
 - ``weight`` (``1/s``, particles per second) and ``power`` (``W``) on ``marker``, with
-  ``power = weight * kinetic energy`` of a particle of ``mass`` at the marker's speed;
-- ``state`` on ``marker``: the charge state of each marker, one of ``states``;
+  ``power = weight * kinetic energy`` of a particle of its state's ``mass`` at the
+  marker's speed;
+- ``state`` on ``marker``: the charge state of each marker, one of ``states``; a state
+  names a species and its charge (``"-", "0", "+"`` for one atom; ``"H+", "H2+",
+  "H3+"`` and the neutrals they leave for a positive-ion beam);
 - optionally ``beamlet`` (``1``) on ``marker``: the index of the beamlet (the aperture
   of the grid) a marker comes from, kept through the beamline so that a result
   downstream can be traced back to it;
-- attributes ``Conventions`` (:data:`BEAM_MARKERS_FORMAT`), ``mass`` (kg, of one beam
-  particle), ``states`` (the charge-state names, ``"-", "0", "+"``), ``kinetics``
+- optionally ``energy_component`` on ``marker``: which energy component of a
+  positive-ion beam a marker belongs to, one of :data:`ENERGY_COMPONENTS` (the full
+  energy, or the half and third energy of the atoms from ``H2+`` and ``H3+``), kept
+  through the neutralizer and the beamline;
+- optionally ``rho`` and ``pitch`` (``1``) on ``marker``: for markers in a plasma, the
+  flux label of the surface a marker is on and its pitch $v_\parallel / v$ (the sign
+  along the magnetic field), as an equilibrium gives them;
+- attributes ``Conventions`` (:data:`BEAM_MARKERS_FORMAT`), ``mass`` (kg, the mass of
+  one particle of each state, in the order of ``states``), ``states`` (the
+  charge-state names), ``kinetics``
   (``"classical"``: the energy is $\tfrac12 m v^2$, or ``"relativistic"``:
   $(\gamma - 1) m c^2$), ``frame`` (``"beamline"`` or ``"machine"``) and optionally
   ``source`` (what produced the markers).
@@ -30,8 +43,9 @@ vertical, the tokamak's): the point ``(axis_point, 0, 0)`` of the beam axis goes
 ``origin``, the ``x`` axis to ``direction`` and the ``z`` axis to the part of ``up``
 normal to ``direction``. Placed markers carry the placement as the attributes
 ``placement_origin``, ``placement_direction``, ``placement_up`` and
-``placement_axis_point``, so that a reader can go back to the beamline frame, and a
-field of the machine can be sampled along the beamline
+``placement_axis_point``, so that a reader can go back to the beamline frame; markers
+that never were in a beamline (fast ions born in a plasma) are in the machine frame
+without a placement. A field of the machine can be sampled along the beamline
 (:meth:`Placement.field_in_beamline`), e.g. the tokamak's stray field as a field map.
 """
 
@@ -55,21 +69,27 @@ else:
 
 __all__ = [
     "BEAM_MARKERS_FORMAT",
+    "ENERGY_COMPONENTS",
     "MARKER_FRAMES",
     "Placement",
     "beam_markers",
     "check_beam_markers",
     "kinetic_energy",
+    "marker_mass",
     "read_beam_markers",
+    "state_mass",
     "validate_beam_markers",
     "write_beam_markers",
 ]
 
 #: The name and version of the beam-marker layout, in the ``Conventions`` attribute.
-BEAM_MARKERS_FORMAT = "max-models-beam-markers-1.0"
+BEAM_MARKERS_FORMAT = "max-models-beam-markers-2.0"
 
 #: The frames beam markers can be in.
 MARKER_FRAMES = ("beamline", "machine")
+
+#: The energy components of a positive-ion beam: the atoms of H+, H2+ and H3+.
+ENERGY_COMPONENTS = ("full", "half", "third")
 
 #: How the energy of a particle follows from its speed.
 KINETICS = ("classical", "relativistic")
@@ -81,6 +101,8 @@ _UNITS = {
     "weight": "1/s",
     "power": "W",
     "beamlet": "1",
+    "rho": "1",
+    "pitch": "1",
 }
 _PLACEMENT = ("origin", "direction", "up", "axis_point")
 
@@ -94,13 +116,15 @@ _PLACEMENT = ("origin", "direction", "up", "axis_point")
         r"the relativistic form is evaluated as $m |\mathbf v|^2 \gamma^2 / (\gamma + 1)$, exact and without cancellation at low speed",
     ),
 )
-def kinetic_energy(mass: float, velocity: Any, relativistic: bool = False) -> Any:
+def kinetic_energy(
+    mass: float | np.ndarray, velocity: Any, relativistic: bool = False
+) -> Any:
     """Return the kinetic energy (J) of particles of ``mass`` at ``velocity``.
 
     Parameters
     ----------
-    mass : float
-        The mass of one particle, kg.
+    mass : float or ndarray
+        The mass of one particle, kg, or one per particle (``(N,)``).
     velocity : array_like
         ``(3, N)`` velocities, m/s.
     relativistic : bool
@@ -274,6 +298,15 @@ class Placement:
     __hash__ = None  # type: ignore[assignment]
 
 
+def _masses(value: Any) -> np.ndarray | None:
+    """Return the ``mass`` attribute as an array of floats, or None if it is not one."""
+    try:
+        masses = np.atleast_1d(np.asarray(value, dtype=float))
+    except (TypeError, ValueError):
+        return None
+    return masses if masses.ndim == 1 and masses.size else None
+
+
 def validate_beam_markers(ds: xr.Dataset) -> list[str]:
     """Return what ``ds`` gets wrong against the beam-marker layout.
 
@@ -303,16 +336,19 @@ def validate_beam_markers(ds: xr.Dataset) -> list[str]:
         problems.append(
             f"attribute kinetics is {kinetics!r}, expected one of {KINETICS}"
         )
-    mass = attrs.get("mass")
-    if not isinstance(mass, (int, float, np.number)) or not mass > 0.0:
-        problems.append(f"attribute mass is {mass!r}, expected the particle mass in kg")
-        mass = None
     states = [str(name) for name in np.atleast_1d(attrs.get("states", []))]
     if not states:
         problems.append("attribute states is missing: the charge-state names")
+    masses = _masses(attrs.get("mass"))
+    if masses is None or len(masses) != len(states) or not np.all(masses > 0.0):
+        problems.append(
+            f"attribute mass is {attrs.get('mass')!r}, expected one particle mass (kg) "
+            f"per state of {states}"
+        )
+        masses = None
     placed = [name for name in _PLACEMENT if f"placement_{name}" in attrs]
-    if attrs.get("frame") == "machine" and len(placed) != len(_PLACEMENT):
-        problems.append("markers in the machine frame need the placement_* attributes")
+    if attrs.get("frame") == "machine" and placed and len(placed) != len(_PLACEMENT):
+        problems.append("the placement_* attributes are incomplete")
     if attrs.get("frame") == "beamline" and placed:
         problems.append("markers in the beamline frame carry no placement")
     if "component" not in ds.coords or [str(c) for c in ds["component"].values] != list(
@@ -326,8 +362,9 @@ def validate_beam_markers(ds: xr.Dataset) -> list[str]:
         "power": ("marker",),
         "state": ("marker",),
     }
-    if "beamlet" in ds:
-        expected["beamlet"] = ("marker",)
+    for name in ("beamlet", "energy_component", "rho", "pitch"):
+        if name in ds:
+            expected[name] = ("marker",)
     missing = False
     for name, dims in expected.items():
         if name not in ds:
@@ -358,16 +395,69 @@ def validate_beam_markers(ds: xr.Dataset) -> list[str]:
         problems.append("weight: negative")
     if "beamlet" in ds and not np.issubdtype(ds["beamlet"].dtype, np.integer):
         problems.append(f"beamlet: dtype {ds['beamlet'].dtype}, expected integers")
-    if mass is not None and kinetics in KINETICS and not problems:
-        energy = kinetic_energy(
-            float(mass), ds["velocity"].values, kinetics == "relativistic"
-        )
+    if "energy_component" in ds:
+        found = {str(name) for name in np.unique(ds["energy_component"].values)}
+        if not found <= set(ENERGY_COMPONENTS):
+            problems.append(
+                f"energy_component: {sorted(found - set(ENERGY_COMPONENTS))} are not "
+                f"among {ENERGY_COMPONENTS}"
+            )
+    for name in ("rho", "pitch"):
+        if name in ds and not np.all(np.isfinite(np.asarray(ds[name].values, float))):
+            problems.append(f"{name}: not finite")
+    if "rho" in ds and np.any(np.asarray(ds["rho"].values, float) < 0.0):
+        problems.append("rho: negative")
+    if "pitch" in ds and np.any(np.abs(np.asarray(ds["pitch"].values, float)) > 1.0):
+        problems.append("pitch: beyond [-1, 1]")
+    if masses is not None and kinetics in KINETICS and not problems:
+        mass = masses[[states.index(str(s)) for s in ds["state"].values]]
+        energy = kinetic_energy(mass, ds["velocity"].values, kinetics == "relativistic")
         if not np.allclose(power, weight * energy, rtol=1e-9, atol=0.0):
             problems.append(
-                "power: not weight times the kinetic energy of a particle of the "
-                f"attribute mass ({kinetics})"
+                "power: not weight times the kinetic energy of a particle of its "
+                f"state's mass ({kinetics})"
             )
     return problems
+
+
+def state_mass(ds: xr.Dataset, state: str) -> float:
+    """Return the mass (kg) of one particle of ``state``.
+
+    Parameters
+    ----------
+    ds : xarray.Dataset
+        Beam markers.
+    state : str
+        One of the dataset's ``states``.
+
+    Returns
+    -------
+    float
+        The mass, kg.
+    """
+    states = [str(name) for name in np.atleast_1d(ds.attrs["states"])]
+    if state not in states:
+        raise FormatError(f"no state {state!r} among {states}")
+    return float(np.atleast_1d(ds.attrs["mass"])[states.index(state)])
+
+
+def marker_mass(ds: xr.Dataset) -> np.ndarray:
+    """Return ``(N,)`` the mass (kg) of one particle of each marker's state.
+
+    Parameters
+    ----------
+    ds : xarray.Dataset
+        Beam markers.
+
+    Returns
+    -------
+    numpy.ndarray
+        The masses, kg.
+    """
+    states = [str(name) for name in np.atleast_1d(ds.attrs["states"])]
+    masses = np.atleast_1d(np.asarray(ds.attrs["mass"], dtype=float))
+    index = np.array([states.index(str(s)) for s in ds["state"].values], dtype=int)
+    return masses[index]
 
 
 def check_beam_markers(ds: xr.Dataset) -> xr.Dataset:
@@ -392,11 +482,15 @@ def beam_markers(
     velocity: Any,
     weight: Any,
     *,
-    mass: float,
+    mass: float | Mapping[str, float],
     state: Any = "0",
     states: Sequence[str] = ("-", "0", "+"),
     beamlet: Any = None,
+    energy_component: Any = None,
+    rho: Any = None,
+    pitch: Any = None,
     placement: Placement | None = None,
+    frame: str = "beamline",
     relativistic: bool = False,
     source: str = "",
 ) -> xr.Dataset:
@@ -410,17 +504,28 @@ def beam_markers(
         ``(3, N)`` velocities in the beamline frame, m/s.
     weight : array_like
         ``(N,)`` particles per second of each marker.
-    mass : float
-        The mass of one beam particle, kg.
+    mass : float or mapping
+        The mass of one particle, kg: one for every state, or one per state name.
     state : str or array_like
         The charge state of every marker, or one per marker: names from ``states``.
     states : sequence of str
         The charge-state names.
     beamlet : array_like, optional
         ``(N,)`` the index of the beamlet each marker comes from.
+    energy_component : str or array_like, optional
+        The energy component of every marker, or one per marker: names from
+        :data:`ENERGY_COMPONENTS`.
+    rho : array_like, optional
+        ``(N,)`` the flux label of each marker in a plasma.
+    pitch : array_like, optional
+        ``(N,)`` the pitch (parallel over total speed) of each marker in a plasma.
     placement : Placement, optional
         Where the beamline is in the machine; the markers are then written in the
         machine frame, with the placement in the attributes.
+    frame : str
+        The frame ``position`` and ``velocity`` are given in without a
+        ``placement``: ``"beamline"``, or ``"machine"`` for markers that never were
+        in a beamline (fast ions born in a plasma); then no placement is stored.
     relativistic : bool
         The power with the relativistic kinetic energy.
     source : str
@@ -437,14 +542,29 @@ def beam_markers(
     weight = np.broadcast_to(np.asarray(weight, dtype=float), (num,)).copy()
     states = tuple(str(name) for name in states)
     state = np.broadcast_to(np.asarray(state).astype(str), (num,)).copy()
-    power = weight * kinetic_energy(mass, velocity, relativistic)
+    if isinstance(mass, Mapping):
+        missing = [name for name in states if name not in mass]
+        if missing:
+            raise ValueError(f"mass: no value for the states {missing}")
+        masses = [float(mass[name]) for name in states]
+    else:
+        masses = [float(mass)] * len(states)
+    unknown = sorted(set(state) - set(states))
+    if unknown:
+        raise ValueError(f"state: {unknown} are not among the states {list(states)}")
+    per_marker = np.array(masses)[[states.index(s) for s in state]]
+    power = weight * kinetic_energy(per_marker, velocity, relativistic)
     attrs: dict[str, Any] = {
         "Conventions": BEAM_MARKERS_FORMAT,
-        "mass": float(mass),
+        "mass": masses,
         "states": list(states),
         "kinetics": KINETICS[int(bool(relativistic))],
-        "frame": "beamline",
+        "frame": frame,
     }
+    if frame not in MARKER_FRAMES:
+        raise ValueError(f"frame: {frame!r}, expected one of {MARKER_FRAMES}")
+    if placement is not None and frame != "beamline":
+        raise ValueError("a placement takes markers from the beamline frame")
     if source:
         attrs["source"] = source
     if placement is not None:
@@ -463,6 +583,13 @@ def beam_markers(
     if beamlet is not None:
         ids = np.broadcast_to(np.asarray(beamlet, dtype=np.int64), (num,)).copy()
         variables["beamlet"] = ("marker", ids, {"units": "1"})
+    if energy_component is not None:
+        tags = np.broadcast_to(np.asarray(energy_component).astype(str), (num,)).copy()
+        variables["energy_component"] = ("marker", tags)
+    for name, values in (("rho", rho), ("pitch", pitch)):
+        if values is not None:
+            values = np.broadcast_to(np.asarray(values, dtype=float), (num,)).copy()
+            variables[name] = ("marker", values, {"units": "1"})
     dataset = xr.Dataset(variables, coords={"component": list(AXES)}, attrs=attrs)
     return check_beam_markers(dataset)
 
@@ -488,6 +615,8 @@ def write_beam_markers(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> Path:
     out = check_beam_markers(ds)
     # bytes, not unicode: netCDF3 (scipy's engine) has no unicode strings
     out = out.assign(state=out["state"].astype("S"))
+    if "energy_component" in out:
+        out = out.assign(energy_component=out["energy_component"].astype("S"))
     out = out.assign_coords(component=out["component"].astype("S"))
     # nor lists of strings as attributes: the state names joined by commas
     out.attrs["states"] = ",".join(out.attrs["states"])
@@ -520,12 +649,15 @@ def read_beam_markers(path: str | Path, **kwargs: Any) -> xr.Dataset:
                 ","
             )
         dataset.attrs["states"] = [str(name) for name in np.atleast_1d(states)]
+    if "mass" in dataset.attrs:
+        dataset.attrs["mass"] = [float(v) for v in np.atleast_1d(dataset.attrs["mass"])]
     for name in _PLACEMENT[:3]:
         key = f"placement_{name}"
         if key in dataset.attrs:
             dataset.attrs[key] = [float(v) for v in np.atleast_1d(dataset.attrs[key])]
-    if "state" in dataset:
-        dataset["state"] = dataset["state"].astype(str)
+    for name in ("state", "energy_component"):
+        if name in dataset:
+            dataset[name] = dataset[name].astype(str)
     if "component" in dataset.coords:
         dataset = dataset.assign_coords(component=dataset["component"].astype(str))
     return check_beam_markers(dataset)

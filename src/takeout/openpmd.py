@@ -39,7 +39,9 @@ is a record of its own.
 
 **The layouts' attributes** (``Conventions``, ``frame``, ``kinetics``, ``mass``,
 ``states``, ``placement_*``, provenance, ...) are attributes of the file's root, next
-to openPMD's own; the readers restore them, so a round trip returns the dataset.
+to openPMD's own; the readers restore them, so a round trip returns the dataset. The
+mass of each charge state is its species' ``mass`` record (the beam markers carry one
+mass per state); the root's ``mass`` only fills in the states without a species.
 
 Examples
 --------
@@ -64,7 +66,12 @@ import scope_profiler as sp
 from takeout._common import AXES, FormatError
 from takeout._lazy import lazy_module
 from takeout._profiling import PROFILE_TAGS
-from takeout.beam_markers import beam_markers, check_beam_markers
+from takeout.beam_markers import (
+    beam_markers,
+    check_beam_markers,
+    marker_mass,
+    state_mass,
+)
 from takeout.output import FORMAT, check
 
 if TYPE_CHECKING:
@@ -519,10 +526,9 @@ def beam_markers_to_openpmd(
         raise ValueError(f"duration is {duration}, expected a positive time in s")
     states = [str(name) for name in markers.attrs["states"]]
     numbers = _charge_numbers(states, charges)
-    mass = float(markers.attrs["mass"])
     state = markers["state"].values.astype(str)
     position = markers["position"].values
-    momentum = _momentum(markers["velocity"].values, mass)
+    momentum = _momentum(markers["velocity"].values, marker_mass(markers))
     weight = markers["weight"].values
     attrs = {k: v for k, v in markers.attrs.items()}
     with h5py.File(path, "w") as h5:
@@ -544,7 +550,7 @@ def beam_markers_to_openpmd(
                 momentum_names=AXES,
                 weighting=weight[chosen] * duration,
                 charge=numbers[name] * ELEMENTARY_CHARGE,
-                mass=mass,
+                mass=state_mass(markers, name),
                 extra=extra,
                 attrs={"chargeState": name},
             )
@@ -590,8 +596,8 @@ def beam_markers_from_openpmd(
     Raises
     ------
     FormatError
-        When the file is not openPMD, has none of the species, or species of
-        different masses (the layout has one mass).
+        When the file is not openPMD, has none of the species, or no mass for
+        one of the states.
     """
     h5py = _h5py()
     wanted = [species] if isinstance(species, str) else species
@@ -607,16 +613,13 @@ def beam_markers_from_openpmd(
             raise FormatError(f"{path} has no particles of species {wanted or 'any'}")
         parts = [_read_species(particles[name]) for name in names]
     duration = float(stored) if duration is None and stored is not None else duration
-    masses = np.unique(np.concatenate([part["mass"] for part in parts]))
-    if masses.size != 1:
-        raise FormatError(f"the species have different masses {masses}; read one")
-    mass = float(masses[0])
     positions, velocities, weights, states, ids, beamlets = [], [], [], [], [], []
+    masses: dict[str, float] = {}
     for name, part in zip(names, parts, strict=True):
         count = part["count"]
         positions.append(np.vstack([part["position"].get(c, np.zeros(count)) for c in AXES]))  # fmt: skip
         momentum = np.vstack([part["momentum"].get(c, np.zeros(count)) for c in AXES])
-        velocities.append(_velocity(momentum, mass))
+        velocities.append(_velocity(momentum, part["mass"]))
         rate = part["rate"]
         if rate is None:
             if duration is None or part["weighting"] is None:
@@ -632,6 +635,8 @@ def beam_markers_from_openpmd(
             number = int(round(charge / ELEMENTARY_CHARGE))
             state = {0: "0", 1: "+", -1: "-"}.get(number, f"{abs(number)}{'+' if number > 0 else '-'}")  # fmt: skip
         states.append(np.full(count, str(state)))
+        if part["mass"].size:
+            masses[str(state)] = float(part["mass"][0])
         ids.append(part["id"])
         beamlets.append(part["beamlet"])
     order = slice(None)
@@ -647,6 +652,13 @@ def beam_markers_from_openpmd(
     states_list = [str(s) for s in np.atleast_1d(known)] if known is not None else None
     if states_list is None:
         states_list = sorted(set(state.tolist()), key=lambda s: charge_number(s))
+    stored_mass = attrs.get("mass")
+    if known is not None and stored_mass is not None:
+        for name, value in zip(states_list, np.atleast_1d(stored_mass), strict=False):
+            masses.setdefault(name, float(value))
+    missing = [name for name in states_list if name not in masses]
+    if missing:
+        raise FormatError(f"no mass for the states {missing}")
     kinetics = attrs.get("kinetics")
     if relativistic is None:
         relativistic = kinetics != "classical"
@@ -654,7 +666,7 @@ def beam_markers_from_openpmd(
         np.concatenate(positions, axis=1)[:, order],
         np.concatenate(velocities, axis=1)[:, order],
         np.concatenate(weights)[order],
-        mass=mass,
+        mass=masses,
         state=state,
         states=states_list,
         beamlet=beamlet,
@@ -662,7 +674,7 @@ def beam_markers_from_openpmd(
         source=str(attrs.get("source", "")),
     )
     for key, value in attrs.items():
-        if key == "states":
+        if key in ("states", "mass"):  # the builder's, one mass per state
             continue
         if key.startswith("placement_") and key != "placement_axis_point":
             value = [float(v) for v in np.atleast_1d(value)]
@@ -1051,7 +1063,7 @@ def beam_markers_to_impactx(
     weight, state = weight[chosen], state[chosen]
     if np.any(velocity[0] <= 0.0):
         raise ValueError("ImpactX tracks markers moving along +x of the beamline")
-    mass = float(markers.attrs["mass"])
+    mass = state_mass(markers, reference_state)
     rest = mass * _SPEED_OF_LIGHT**2
     gm1 = _gamma_minus_one(velocity)
     if kinetic_energy is None:
@@ -1234,11 +1246,19 @@ def beam_markers_from_impactx(
     placement = None
     if attrs.get("frame") == "machine":
         placement = Placement.from_attrs(attrs)
+    # ImpactX gives every particle the reference's mass; the others' come from the
+    # masses the file was written with, if it has them
+    masses: dict[str, float] = dict.fromkeys(states_list, mass)
+    stored_mass = attrs.get("mass")
+    if stored_mass is not None and np.size(stored_mass) == len(states_list):
+        stored = np.atleast_1d(stored_mass).astype(float)
+        masses.update(zip(states_list, stored, strict=True))
+        masses.update(dict.fromkeys(np.unique(state).tolist(), mass))
     markers = beam_markers(
         beamline[:, order],
         velocity[:, order],
         (weighting / duration)[order],
-        mass=mass,
+        mass=masses,
         state=state[order],
         states=states_list,
         placement=placement,
@@ -1246,7 +1266,7 @@ def beam_markers_from_impactx(
         source=str(attrs.get("source", "")),
     )
     for key, value in attrs.items():
-        if key == "states" or key.startswith("placement_"):
+        if key in ("states", "mass") or key.startswith("placement_"):
             continue
         markers.attrs[key] = value
     return check_beam_markers(markers)

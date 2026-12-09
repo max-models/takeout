@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from takeout import FORMAT, FormatError, Placement, beam_markers, validate
+from takeout import FORMAT, FormatError, Placement, beam_markers, state_mass, validate
 from takeout.openpmd import (
     ELEMENTARY_CHARGE,
     beam_markers_from_impactx,
@@ -211,8 +211,16 @@ def test_beam_marker_reader_errors(tmp_path) -> None:
     assert beam_markers_from_openpmd(path, iteration=-1).sizes["marker"] == 7
     with h5py.File(path, "a") as h5:
         h5["/data/0/particles/beam_plus/mass"].attrs["value"] = 2 * DEUTERON
-    with pytest.raises(FormatError, match="different masses"):
+    # one mass per state: each species' own, whatever the root attribute says
+    assert state_mass(beam_markers_from_openpmd(path), "+") == 2 * DEUTERON
+    with h5py.File(path, "a") as h5:
+        del h5["/data/0/particles/beam_plus/mass"]
+    with pytest.raises(FormatError, match="no mass"):
         beam_markers_from_openpmd(path)
+    with h5py.File(path, "a") as h5:
+        del h5.attrs["mass"]
+    with pytest.raises(FormatError, match="no mass for the states"):
+        beam_markers_from_openpmd(path, species="beam_neutral")
     plain = tmp_path / "plain.h5"
     with h5py.File(plain, "w") as h5:
         h5.create_group("data")

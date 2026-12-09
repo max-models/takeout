@@ -10,18 +10,23 @@ import xarray as xr
 
 from takeout import (
     BEAM_MARKERS_FORMAT,
+    ENERGY_COMPONENTS,
     FieldMap,
     FormatError,
     Placement,
     beam_markers,
     check_beam_markers,
     kinetic_energy,
+    marker_mass,
     read_beam_markers,
+    state_mass,
     validate_beam_markers,
     write_beam_markers,
 )
 
 DEUTERON = 3.3435837768e-27
+PROTON = 1.67262192e-27
+ELECTRON = 9.1093837e-31
 
 
 def _markers(num: int = 7, **kwargs) -> xr.Dataset:
@@ -177,7 +182,7 @@ def test_the_validator_names_every_problem(tmp_path: Path) -> None:
     good = _markers(beamlet=np.arange(7))
     with pytest.raises(FormatError, match="Conventions"):
         check_beam_markers(good.assign_attrs(Conventions="other"))
-    wrong_mass = good.assign_attrs(mass=2.0 * 1.66053906660e-27)
+    wrong_mass = good.assign_attrs(mass=[2.0 * 1.66053906660e-27] * 3)
     assert any(
         "power: not weight times" in p for p in validate_beam_markers(wrong_mass)
     )
@@ -185,12 +190,14 @@ def test_the_validator_names_every_problem(tmp_path: Path) -> None:
         "frame": good.assign_attrs(frame="tokamak"),
         "kinetics": good.assign_attrs(kinetics="fast"),
         "attribute mass": good.assign_attrs(mass=-1.0),
+        "per state of": good.assign_attrs(mass=[DEUTERON, DEUTERON]),
+        "attribute mass is 'heavy'": good.assign_attrs(mass="heavy"),
         "states is missing": xr.Dataset(
             good.data_vars,
             good.coords,
             {k: v for k, v in good.attrs.items() if k != "states"},
         ),
-        "need the placement": good.assign_attrs(frame="machine"),
+        "are incomplete": good.assign_attrs(frame="machine", placement_axis_point=0.0),
         "carry no placement": good.assign_attrs(placement_axis_point=0.0),
         "component must be": good.assign_coords(component=["a", "b", "c"]),
         "weight: missing": good.drop_vars("weight"),
@@ -206,9 +213,108 @@ def test_the_validator_names_every_problem(tmp_path: Path) -> None:
         "beamlet: dtype": good.assign(
             beamlet=good["beamlet"].astype(float).assign_attrs(units="1")
         ),
+        "energy_component: ['quarter']": good.assign(
+            energy_component=("marker", np.full(7, "quarter"))
+        ),
+        "rho: negative": good.assign(rho=("marker", np.full(7, -0.1), {"units": "1"})),
+        "rho: units": good.assign(rho=("marker", np.full(7, 0.1), {"units": "m"})),
+        "pitch: beyond [-1, 1]": good.assign(
+            pitch=("marker", np.full(7, 1.5), {"units": "1"})
+        ),
+        "pitch: not finite": good.assign(
+            pitch=("marker", np.full(7, np.nan), {"units": "1"})
+        ),
     }
     for message, data in cases.items():
         problems = validate_beam_markers(data)
         assert any(message in problem for problem in problems), (message, problems)
     with pytest.raises(FormatError, match="weight: negative"):
         write_beam_markers(cases["weight: negative"], tmp_path / "bad.nc")
+
+
+def _positive_ion_beam(**kwargs) -> xr.Dataset:
+    """H+, H2+ and H3+ at 60 kV and the atoms they leave, each with its own mass."""
+    states = ("H+", "H2+", "H3+", "H0")
+    masses = {
+        "H+": PROTON,
+        "H2+": 2 * PROTON + ELECTRON,
+        "H3+": 3 * PROTON + 2 * ELECTRON,
+        "H0": PROTON + ELECTRON,
+    }
+    energy = 60.0e3 * 1.602176634e-19
+    state = np.array(["H+", "H2+", "H3+", "H0", "H0", "H0"])
+    component = np.array(["full", "half", "third", "full", "half", "third"])
+    # the ions carry the full energy; an atom carries the share of its molecule
+    share = {"full": 1.0, "half": 0.5, "third": 1.0 / 3.0}
+    speed = []
+    for s, c in zip(state, component, strict=True):
+        particle = energy * (share[c] if s == "H0" else 1.0)
+        speed.append(np.sqrt(2.0 * particle / masses[s]))
+    velocity = np.vstack([speed, np.zeros((2, 6))])
+    return beam_markers(
+        np.zeros((3, 6)),
+        velocity,
+        1.0e18,
+        mass=masses,
+        state=state,
+        states=states,
+        energy_component=component,
+        **kwargs,
+    )
+
+
+def test_a_positive_ion_beam_keeps_a_mass_per_state(tmp_path: Path) -> None:
+    data = _positive_ion_beam()
+    assert validate_beam_markers(data) == []
+    assert data.attrs["mass"][1] == pytest.approx(2 * PROTON + ELECTRON)
+    assert state_mass(data, "H0") == pytest.approx(PROTON + ELECTRON)
+    np.testing.assert_allclose(
+        marker_mass(data)[:4],
+        [PROTON, 2 * PROTON + ELECTRON, 3 * PROTON + 2 * ELECTRON, PROTON + ELECTRON],
+    )
+    # every ion carries 60 keV; the atoms the full, half and third of it
+    power = data["power"].values / (1.0e18 * 60.0e3 * 1.602176634e-19)
+    np.testing.assert_allclose(power, [1, 1, 1, 1, 0.5, 1 / 3], rtol=1e-12)
+    assert set(data["energy_component"].values) == set(ENERGY_COMPONENTS)
+    # one mass for all states would get the power of the molecules wrong
+    one_mass = data.assign_attrs(mass=[PROTON] * 4)
+    assert any("power: not weight times" in p for p in validate_beam_markers(one_mass))
+    for engine in (None, "scipy"):  # the default engine, and netCDF3
+        back = read_beam_markers(
+            write_beam_markers(data, tmp_path / f"{engine}.nc", engine=engine),
+            engine=engine,
+        )
+        assert back.attrs["mass"] == data.attrs["mass"]
+        assert list(back["energy_component"].values) == list(
+            data["energy_component"].values
+        )
+    with pytest.raises(FormatError, match="no state 'D0'"):
+        state_mass(data, "D0")
+
+
+def test_the_builder_checks_the_states_and_masses() -> None:
+    with pytest.raises(ValueError, match="no value for the states"):
+        beam_markers(np.zeros((3, 1)), np.ones((3, 1)), 1.0, mass={"0": 1.0})
+    with pytest.raises(ValueError, match="are not among the states"):
+        beam_markers(np.zeros((3, 1)), np.ones((3, 1)), 1.0, mass=1.0, state="2+")
+
+
+def test_fast_ions_in_a_plasma_carry_rho_and_pitch(tmp_path: Path) -> None:
+    births = _markers(
+        frame="machine",
+        rho=np.linspace(0.0, 0.9, 7),
+        pitch=np.linspace(-1.0, 1.0, 7),
+        source="test: births of a deposition",
+    )
+    assert validate_beam_markers(births) == []
+    assert births["rho"].attrs["units"] == "1"
+    back = read_beam_markers(write_beam_markers(births, tmp_path / "births.nc"))
+    xr.testing.assert_identical(back[["rho", "pitch"]], births[["rho", "pitch"]])
+
+
+def test_the_builder_checks_the_frame() -> None:
+    assert "placement_origin" not in _markers(frame="machine").attrs
+    with pytest.raises(ValueError, match="frame: 'tokamak'"):
+        _markers(frame="tokamak")
+    with pytest.raises(ValueError, match="from the beamline frame"):
+        _markers(frame="machine", placement=Placement([0, 0, 0], [1, 0, 0]))

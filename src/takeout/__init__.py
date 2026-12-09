@@ -22,11 +22,14 @@ import scope_profiler as sp
 from takeout._profiling import PROFILE_TAGS
 from takeout.beam_markers import (
     BEAM_MARKERS_FORMAT,
+    ENERGY_COMPONENTS,
     Placement,
     beam_markers,
     check_beam_markers,
     kinetic_energy,
+    marker_mass,
     read_beam_markers,
+    state_mass,
     validate_beam_markers,
     write_beam_markers,
 )
@@ -50,6 +53,7 @@ from takeout.output import (
 __all__ = [
     "AXES",
     "BEAM_MARKERS_FORMAT",
+    "ENERGY_COMPONENTS",
     "FIELD_MAP_FORMAT",
     "FORMAT",
     "FRAMES",
@@ -61,12 +65,14 @@ __all__ = [
     "check",
     "check_beam_markers",
     "kinetic_energy",
+    "marker_mass",
     "marker_samples",
     "moment_units",
     "parse_frame_axes",
     "provenance",
     "read",
     "read_beam_markers",
+    "state_mass",
     "validate",
     "validate_beam_markers",
     "validate_field_map",
