@@ -22,8 +22,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `beam_markers_from_openpmd` and `samples_from_openpmd` read them back to the datasets
   written, and other codes' particles as beam markers or marker samples. The momentum
   is the physical one, $\gamma m \mathbf v$; the files pass the openPMD validator and
-  read in openPMD-api and plasma-plots' `from_openpmd`. A section of the "Beam markers"
-  example.
+  read in openPMD-api and plasma-plots' `from_openpmd`. `beam_markers_to_impactx` and
+  `beam_markers_from_impactx` write beam markers in the layout ImpactX loads a beam from
+  (`elements.Source("openPMD", path)`: the phase space relative to a reference particle
+  at a plane, normalised momenta, the reference in the species' attributes) and read
+  ImpactX's beam monitors back as beam markers; checked against ImpactX 26.11, whose
+  monitor file before and after an exact drift is test data. One charge state per file:
+  ImpactX gives every loaded particle the reference particle's charge over mass. A
+  section of the "Beam markers" example.
 - `takeout.beam_markers`: the layout of the markers one beam code hands to the next
   (beamtracer's and picnic's neutrals at the port, read by freeofcharge): `beam_markers`
   builds the dataset (positions, velocities, particles per second, power, charge states,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import xarray as xr
@@ -9,7 +11,9 @@ import xarray as xr
 from takeout import FORMAT, FormatError, Placement, beam_markers, validate
 from takeout.openpmd import (
     ELEMENTARY_CHARGE,
+    beam_markers_from_impactx,
     beam_markers_from_openpmd,
+    beam_markers_to_impactx,
     beam_markers_to_openpmd,
     charge_number,
     samples_from_openpmd,
@@ -374,3 +378,129 @@ def test_plasma_plots_reads_and_plots_the_files(tmp_path) -> None:
     lost = electrons & (read["id"].values >= 3)
     assert np.isnan(read["x"].values[1, lost]).all()
     read.plasma.plot.phase_space(x="x", v="vx", t=-1, species="species")
+
+
+# ---------------------------------------------------------------------- ImpactX
+
+DATA = Path(__file__).with_name("data")
+H_MINUS = 1.67444380269278e-27
+
+
+def _h_minus(num: int = 6, **kwargs) -> xr.Dataset:
+    rng = np.random.default_rng(5)
+    speed = np.sqrt(2.0 * 75e3 * ELEMENTARY_CHARGE / H_MINUS)
+    velocity = np.vstack(
+        [speed * (1 + rng.normal(0, 1e-3, num)), rng.normal(0, 1e4, (2, num))]
+    )
+    position = np.vstack([rng.normal(0, 1e-4, num), rng.normal(0, 2e-3, (2, num))])
+    kwargs.setdefault("state", "-")
+    return beam_markers(
+        position, velocity, 1e18, mass=H_MINUS, relativistic=True, **kwargs
+    )
+
+
+def test_impactx_round_trip(tmp_path) -> None:
+    placed = Placement((1.0, 2.0, 0.0), (0.0, 1.0, 0.0))
+    markers = _h_minus(placement=placed, source="test")
+    path = beam_markers_to_impactx(markers, tmp_path / "beam.h5", duration=2.84e-9)
+    read = beam_markers_from_impactx(path)
+    xr.testing.assert_allclose(markers, read, rtol=1e-12, atol=1e-15)
+    assert read.attrs == markers.attrs
+    with h5py.File(path, "r") as h5:
+        beam = h5["/data/0/particles/beam"]
+        bg = beam.attrs["beta_gamma_ref"]
+        assert beam.attrs["mass_ref"] == H_MINUS
+        assert beam.attrs["charge_ref"] == -ELEMENTARY_CHARGE
+        # the reference: the mean kinetic energy of the markers, about 75 keV
+        energy = (beam.attrs["gamma_ref"] - 1) * H_MINUS * C**2 / ELEMENTARY_CHARGE
+        assert energy == pytest.approx(75e3, rel=1e-2)
+        assert beam.attrs["gyromagnetic_anomaly_ref"] == 0.0
+        assert sorted(beam) == [
+            "id", "momentum", "position", "positionOffset", "qm", "spin", "weighting",
+        ]  # fmt: skip
+        # ImpactX's x is the beamline's y, normalised to the reference momentum
+        local = placed.vectors_to_beamline(markers["velocity"].values)
+        gamma = 1 / np.sqrt(1 - (local**2).sum(0) / C**2)
+        np.testing.assert_allclose(
+            beam["momentum/x"][()], gamma * local[1] / (C * bg), rtol=1e-12
+        )
+        np.testing.assert_allclose(beam["weighting"][()], 1e18 * 2.84e-9)
+        np.testing.assert_allclose(beam["qm"][()], -ELEMENTARY_CHARGE / H_MINUS)
+
+
+def test_impactx_takes_one_charge_state(tmp_path) -> None:
+    markers = _h_minus(6, state=["-", "0", "-", "0", "-", "-"])
+    with pytest.raises(ValueError, match="reference_state"):
+        beam_markers_to_impactx(markers, tmp_path / "both.h5")
+    with pytest.raises(ValueError, match="no markers of the state"):
+        beam_markers_to_impactx(markers, tmp_path / "plus.h5", reference_state="+")
+    path = beam_markers_to_impactx(markers, tmp_path / "zero.h5", reference_state="0")
+    read = beam_markers_from_impactx(path)
+    neutral = markers.isel(marker=(markers["state"] == "0").values)
+    np.testing.assert_allclose(read["velocity"], neutral["velocity"], rtol=1e-12)
+    assert list(read["state"].values) == ["0", "0"]
+    assert read.attrs["states"] == ["-", "0", "+"]
+
+
+def test_impactx_reference_energy_arrival_time_and_errors(tmp_path) -> None:
+    markers = _h_minus()
+    energy = 80e3 * ELEMENTARY_CHARGE
+    path = beam_markers_to_impactx(
+        markers, tmp_path / "beam.h5", kinetic_energy=energy, arrival_time=1e-9
+    )
+    with h5py.File(path, "r") as h5:
+        beam = h5["/data/0/particles/beam"]
+        gm1 = beam.attrs["gamma_ref"] - 1
+        assert gm1 * H_MINUS * C**2 == pytest.approx(energy, rel=1e-12)
+        assert np.all(beam["momentum/t"][()] > 0)  # slower than the reference
+        plane = beam.attrs["s_ref"]
+        x = markers["position"].values[0]
+        vx = markers["velocity"].values[0]
+        np.testing.assert_allclose(
+            beam["position/t"][()], C * ((plane - x) / vx + 1e-9), rtol=1e-12
+        )
+    # a later arrival puts a marker behind where it was
+    read = beam_markers_from_impactx(path)
+    np.testing.assert_allclose(
+        read["position"], markers["position"] - markers["velocity"] * 1e-9, rtol=1e-9
+    )
+    backwards = _h_minus()
+    backwards["velocity"][0, 0] *= -1
+    backwards["power"] = markers["power"]
+    with pytest.raises(ValueError, match=r"\+x"):
+        beam_markers_to_impactx(backwards, tmp_path / "back.h5")
+    with pytest.raises(ValueError, match="duration"):
+        beam_markers_to_impactx(markers, tmp_path / "zero.h5", duration=0.0)
+    plain = beam_markers_to_openpmd(markers, tmp_path / "plain.h5")
+    with pytest.raises(FormatError, match="no ImpactX beam"):
+        beam_markers_from_impactx(plain)
+
+
+def test_an_impactx_beam_monitor() -> None:
+    """ImpactX 26.11's monitor before and after a 0.3 m exact drift (data/make_impactx_monitor.py)."""
+    import runpy
+
+    maker = runpy.run_path(str(DATA / "make_impactx_monitor.py"), run_name="test")
+    markers = maker["markers"]()
+    path = DATA / "impactx_monitor.h5"
+    with pytest.raises(FormatError, match="duration"):
+        beam_markers_from_impactx(path)
+    start = beam_markers_from_impactx(path, iteration=1, duration=maker["DURATION"])
+    # ImpactX writes its ids packed with the CPU number; the markers keep their order
+    np.testing.assert_allclose(
+        start["position"], markers["position"], rtol=1e-12, atol=1e-15
+    )
+    np.testing.assert_allclose(start["velocity"], markers["velocity"], rtol=1e-12)
+    np.testing.assert_allclose(start["weight"], markers["weight"], rtol=1e-12)
+    assert list(start["state"].values) == ["-"] * 8
+    end = beam_markers_from_impactx(path, duration=maker["DURATION"])
+    np.testing.assert_allclose(end["velocity"], markers["velocity"], rtol=1e-12)
+    # an exact drift: every marker 0.3 m further along its straight line, at the time
+    # the reference particle takes for it
+    position, velocity = markers["position"].values, markers["velocity"].values
+    plane = position[0].mean()
+    with h5py.File(path, "r") as h5:
+        beta = h5["/data/3/particles/beam"].attrs["beta_ref"]
+    expected = position + velocity * 0.3 / (beta * C)
+    np.testing.assert_allclose(end["position"], expected, atol=1e-11)
+    np.testing.assert_allclose(start["position"], position, atol=1e-15)

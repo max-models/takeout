@@ -29,8 +29,9 @@ datasets with fixed names, dims and units:
   along the beamline;
 - **openPMD files** (`takeout.openpmd`, with the `openpmd` extra): the
   beam markers and the marker samples as openPMD particle files for the
-  codes that read openPMD (ImpactX, WarpX), and other codes’ particles
-  read back as these layouts;
+  codes that read openPMD (WarpX, ImpactX’s own layout for its beam
+  source and monitors), and other codes’ particles read back as these
+  layouts;
 - **analyses** (`takeout.analysis`): functions of these datasets that do
   not need the code that ran: the detection and naming of instabilities
   (with the `analysis` extra), the ion-acoustic dispersion relation, the

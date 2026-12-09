@@ -8,7 +8,11 @@ layouts as openPMD 1.1.0 particle species in HDF5, and reads them back:
   (:mod:`takeout.beam_markers`), one openPMD species per charge state, in one iteration;
 - :func:`samples_to_openpmd` and :func:`samples_from_openpmd`: the marker samples of the
   output layout (``sample_*`` on ``(t, species, sample)``, :mod:`takeout.output`), one
-  openPMD species per species and one iteration per record of ``t``.
+  openPMD species per species and one iteration per record of ``t``;
+- :func:`beam_markers_to_impactx` and :func:`beam_markers_from_impactx`: beam markers in
+  the layout ImpactX loads a beam from and writes its beam monitors in (the phase space
+  relative to a reference particle, normalised momenta), the hand-off to ImpactX and
+  back.
 
 The files are written with h5py (``pip install "takeout[openpmd]"``), with no
 dependency on openPMD-api; ADIOS2 files are made from them with openPMD-api's
@@ -70,8 +74,11 @@ else:
 
 __all__ = [
     "ELEMENTARY_CHARGE",
+    "IMPACTX_SPECIES",
     "OPENPMD_VERSION",
+    "beam_markers_from_impactx",
     "beam_markers_from_openpmd",
+    "beam_markers_to_impactx",
     "beam_markers_to_openpmd",
     "charge_number",
     "samples_from_openpmd",
@@ -126,7 +133,13 @@ _OPENPMD_ROOT = (
     "comment",
 )
 #: The attributes of the root this module adds for its own readers.
-_OWN_ROOT = ("markerDuration", "sampleCount", "sampleDims", "speciesNames")
+_OWN_ROOT = (
+    "markerDuration",
+    "sampleCount",
+    "sampleDims",
+    "speciesNames",
+    "stateCharges",
+)
 
 
 def _h5py():
@@ -453,6 +466,15 @@ def _layout_attributes(h5) -> dict[str, Any]:
     }
 
 
+def _charge_numbers(states: Sequence[str], charges: Mapping[str, int] | None) -> dict:
+    """Return ``{state: charge number}``, from ``charges`` or the names."""
+    numbers = {s: (charges or {}).get(s, None) for s in states}
+    numbers = {s: charge_number(s) if n is None else int(n) for s, n in numbers.items()}
+    if len(set(numbers.values())) != len(numbers):
+        raise FormatError(f"two charge states have the same charge: {numbers}")
+    return numbers
+
+
 @sp.profile("takeout.beam_markers_to_openpmd", tags=PROFILE_TAGS)
 def beam_markers_to_openpmd(
     ds: xr.Dataset,
@@ -496,10 +518,7 @@ def beam_markers_to_openpmd(
     if not duration > 0.0:
         raise ValueError(f"duration is {duration}, expected a positive time in s")
     states = [str(name) for name in markers.attrs["states"]]
-    numbers = {s: (charges or {}).get(s, None) for s in states}
-    numbers = {s: charge_number(s) if n is None else int(n) for s, n in numbers.items()}
-    if len(set(numbers.values())) != len(numbers):
-        raise FormatError(f"two charge states have the same charge: {numbers}")
+    numbers = _charge_numbers(states, charges)
     mass = float(markers.attrs["mass"])
     state = markers["state"].values.astype(str)
     position = markers["position"].values
@@ -893,3 +912,341 @@ def samples_from_openpmd(
                     value = np.atleast_1d(dataset.attrs[key])
                     dataset.attrs[key] = float(value[0])
     return dataset
+
+
+#: The species of ImpactX's particle files: the one beam it tracks.
+IMPACTX_SPECIES = "beam"
+
+
+def _gamma_minus_one(velocity: np.ndarray) -> np.ndarray:
+    """Return ``gamma - 1`` of the velocities ``(3, n)``, without cancellation."""
+    beta2 = np.sum(velocity**2, axis=0) / _SPEED_OF_LIGHT**2
+    if np.any(beta2 >= 1.0):
+        raise ValueError("a marker moves at the speed of light or faster")
+    gamma = 1.0 / np.sqrt(1.0 - beta2)
+    return gamma**2 * beta2 / (gamma + 1.0)
+
+
+def _impactx_ids(values: np.ndarray) -> np.ndarray:
+    """Return the particle ids of an ImpactX file: AMReX packs them with the CPU (idcpu)."""
+    values = np.asarray(values, dtype=np.uint64)
+    if values.size and values.max() >= np.uint64(1 << 63):
+        return ((values >> np.uint64(24)) & np.uint64((1 << 40) - 1)).astype(
+            np.int64
+        ) - (1 << 39)
+    return values.astype(np.int64)
+
+
+@sp.profile("takeout.beam_markers_to_impactx", tags=PROFILE_TAGS)
+def beam_markers_to_impactx(
+    ds: xr.Dataset,
+    path: str | Path,
+    *,
+    duration: float = 1.0,
+    kinetic_energy: float | None = None,
+    reference_state: str | None = None,
+    arrival_time: Any = None,
+    charges: Mapping[str, int] | None = None,
+    gyromagnetic_anomaly: float = 0.0,
+) -> Path:
+    r"""Write beam markers as a beam ImpactX loads (``elements.Source("openPMD", path)``).
+
+    ImpactX tracks the phase space relative to a reference particle at a fixed ``s``
+    along the beamline, and reads it from an openPMD file in its own layout: one
+    species ``beam`` with the reference particle in its attributes (``mass_ref``,
+    ``charge_ref``, ``beta_gamma_ref``, ``s_ref``, ...) and the records
+
+    - ``position`` ``x``, ``y`` (m), transverse, and ``t`` (m), the arrival time
+      after the reference particle times $c$;
+    - ``momentum`` ``x``, ``y``, $p_{x,y} / p_\mathrm{ref}$, and ``t``,
+      $p_t = -(\gamma - \gamma_\mathrm{ref}) / (\beta\gamma)_\mathrm{ref}$;
+    - ``weighting`` (particles), ``qm`` (charge over mass, C/kg), ``id`` and a zero
+      ``spin`` (ImpactX 26.11 stops without one).
+
+    The beamline frame (``x`` along the beam, ``z`` up) maps to ImpactX's with its
+    ``x`` the beamline's ``y``, its ``y`` the beamline's ``z`` and ``s`` the beamline's
+    ``x``; placed markers are taken back to the beamline frame first. ImpactX starts
+    at the markers' mean ``x``, the plane ``s_ref``; a marker off it reaches the plane
+    in a straight line, $\Delta t = (s_\mathrm{ref} - x) / v_x$ late (early when
+    ahead), at the transverse position $(y, z) + (v_y, v_z) \Delta t$.
+
+    One charge state per file: ImpactX 26.11 gives every particle it loads the
+    reference particle's charge over mass, whatever its ``qm``. With markers of
+    several states, ``reference_state`` chooses the one written.
+
+    Parameters
+    ----------
+    ds : xarray.Dataset
+        Beam markers (:func:`takeout.beam_markers`), moving along ``+x`` of the
+        beamline frame.
+    path : str or Path
+        The HDF5 file (``.h5``).
+    duration : float
+        The time the markers' streams stand for, s: the ``weighting`` of a marker is
+        ``weight * duration``, the bunch ImpactX tracks the particles that pass in it
+        (one RF period, for a beam into an RFQ).
+    kinetic_energy : float, optional
+        The reference particle's kinetic energy, J; default the mean of the reference
+        state's markers, weighted by their particles per second.
+    reference_state : str, optional
+        The charge state of the reference particle, and of the markers written;
+        needed when the markers have more than one.
+    arrival_time : array_like, optional
+        ``(N,)`` times added to the markers' arrival (one per marker of the dataset),
+        s: a DC beam spread over
+        ``duration``, for instance. Not kept: the reader puts such markers off the
+        plane.
+    charges : mapping of str to int, optional
+        The charge number of each state, where :func:`charge_number` cannot read it
+        from the state's name.
+    gyromagnetic_anomaly : float
+        The reference particle's anomalous magnetic moment, for ImpactX's spin
+        tracking (the markers' spins are zero); ImpactX requires the attribute.
+
+    Returns
+    -------
+    Path
+        The path written.
+
+    Raises
+    ------
+    ValueError
+        When a marker does not move along the beam, or as fast as light, or the
+        markers have several charge states and no ``reference_state``.
+    FormatError
+        When the markers do not follow the layout, or two states have one charge.
+    """
+    from takeout.beam_markers import Placement
+
+    h5py = _h5py()
+    path = Path(path)
+    markers = check_beam_markers(ds)
+    if not duration > 0.0:
+        raise ValueError(f"duration is {duration}, expected a positive time in s")
+    states = [str(name) for name in markers.attrs["states"]]
+    numbers = _charge_numbers(states, charges)
+    position = markers["position"].values
+    velocity = markers["velocity"].values
+    if markers.attrs["frame"] == "machine":
+        placement = Placement.from_attrs(markers.attrs)
+        position = placement.points_to_beamline(position)
+        velocity = placement.vectors_to_beamline(velocity)
+    weight = markers["weight"].values
+    state = markers["state"].values.astype(str)
+    present = [s for s in states if np.any(state == s)]
+    if reference_state is None:
+        if len(present) != 1:
+            totals = {s: float(weight[state == s].sum()) for s in present}
+            raise ValueError(
+                f"markers of the states {totals} (particles per second); ImpactX loads "
+                "one charge state per file: pass reference_state="
+            )
+        reference_state = present[0]
+    if reference_state not in present:
+        raise ValueError(
+            f"no markers of the state {reference_state!r}; there are {present}"
+        )
+    chosen = state == reference_state
+    position, velocity = position[:, chosen], velocity[:, chosen]
+    weight, state = weight[chosen], state[chosen]
+    if np.any(velocity[0] <= 0.0):
+        raise ValueError("ImpactX tracks markers moving along +x of the beamline")
+    mass = float(markers.attrs["mass"])
+    rest = mass * _SPEED_OF_LIGHT**2
+    gm1 = _gamma_minus_one(velocity)
+    if kinetic_energy is None:
+        kinetic_energy = float(np.average(gm1, weights=weight)) * rest
+    gm1_ref = float(kinetic_energy) / rest
+    gamma_ref = 1.0 + gm1_ref
+    bg_ref = float(np.sqrt(gm1_ref * (gm1_ref + 2.0)))
+    p_ref = mass * _SPEED_OF_LIGHT * bg_ref
+    plane = float(position[0].mean())
+    delay = (plane - position[0]) / velocity[0]
+    # a marker off the plane reaches it in a straight line, delay later
+    across = position[1:] + velocity[1:] * delay
+    if arrival_time is not None:
+        extra = np.broadcast_to(np.asarray(arrival_time, float), chosen.shape)
+        delay = delay + extra[chosen]
+    gamma = 1.0 + gm1
+    charge = np.array([numbers[s] for s in state], dtype=float) * ELEMENTARY_CHARGE
+    count = int(weight.size)
+    reference = {
+        "beta_ref": bg_ref / gamma_ref,
+        "gamma_ref": gamma_ref,
+        "beta_gamma_ref": bg_ref,
+        "mass_ref": mass,
+        "charge_ref": numbers[reference_state] * ELEMENTARY_CHARGE,
+        "x_ref": 0.0,
+        "y_ref": 0.0,
+        "z_ref": plane,
+        "t_ref": 0.0,
+        "px_ref": 0.0,
+        "py_ref": 0.0,
+        "pz_ref": bg_ref,
+        "pt_ref": -gamma_ref,
+        "s_ref": plane,
+        "charge_C": float(np.sum(weight * duration * charge)),
+        "gyromagnetic_anomaly_ref": float(gyromagnetic_anomaly),
+    }
+    with h5py.File(path, "w") as h5:
+        own = {
+            "markerDuration": float(duration),
+            "stateCharges": np.array([numbers[s] for s in states], dtype=np.int64),
+        }
+        _root(h5, dict(markers.attrs), own)
+        beam = _iteration(h5, 0, plane, 1.0).create_group(
+            f"{_PARTICLES}/{IMPACTX_SPECIES}"
+        )
+        for key, value in reference.items():
+            beam.attrs[key] = float(value)
+        position_rows = np.vstack([across, _SPEED_OF_LIGHT * delay])
+        momentum_rows = np.vstack(
+            [
+                mass * gamma * velocity[1] / p_ref,
+                mass * gamma * velocity[2] / p_ref,
+                -(gm1 - gm1_ref) / bg_ref,
+            ]
+        )
+        components = ("x", "y", "t")
+        _vector(beam, "position", components, position_rows, count)
+        offset = beam.create_group("positionOffset")
+        _record_attributes(offset, "positionOffset")
+        offset.attrs["unitDimension"] = np.asarray(_DIMENSIONS["position"], dtype=float)
+        for component in components:
+            item = offset.create_group(component)
+            item.attrs["value"] = 0.0
+            item.attrs["shape"] = np.array([count], dtype=np.uint64)
+            item.attrs["unitSI"] = 1.0
+        _vector(beam, "momentum", components, momentum_rows, count)
+        beam["momentum"].attrs["unitDimension"] = np.zeros(7)  # normalised
+        _vector(beam, "spin", AXES, np.zeros((3, count)), count)
+        _scalar(beam, "weighting", weight * duration)
+        _scalar(beam, "qm", charge / mass)
+        beam["qm"].attrs["unitDimension"] = np.array([0, -1, 1, 1, 0, 0, 0], float)
+        _scalar(beam, "id", np.arange(1, count + 1, dtype=np.uint64))
+    return path
+
+
+@sp.profile("takeout.beam_markers_from_impactx", tags=PROFILE_TAGS)
+def beam_markers_from_impactx(
+    path: str | Path,
+    *,
+    iteration: int | None = None,
+    duration: float | None = None,
+) -> xr.Dataset:
+    """Read the beam of an ImpactX particle file as beam markers.
+
+    The inverse of :func:`beam_markers_to_impactx`, and the reader of ImpactX's own
+    beam monitors (``elements.BeamMonitor``): the markers in the beamline frame at
+    the monitor's ``s`` (``s_ref``), a marker that arrives ``t / c`` after the
+    reference particle placed where it was then, ``v t / c`` before its crossing of
+    the plane.
+
+    Parameters
+    ----------
+    path : str or Path
+        An ImpactX particle file in HDF5 (group-based; ImpactX's ``h5`` backend).
+    iteration : int, optional
+        The ImpactX step, or a negative index from the last; default the last.
+    duration : float, optional
+        The time the bunch stands for, s: ``weight = weighting / duration``. Needed for
+        files ImpactX wrote; default the one the file was written with.
+
+    Returns
+    -------
+    xarray.Dataset
+        The beam markers, relativistic, with the charge states named by their charge
+        (``"-"``, ``"0"``, ``"+"``, ``"2+"``) unless the file says otherwise.
+
+    Raises
+    ------
+    FormatError
+        When the file has no ImpactX beam, or no duration is known.
+    """
+    from takeout.beam_markers import Placement
+
+    h5py = _h5py()
+    with h5py.File(path, "r") as h5:
+        _, group = _open_iteration(h5, iteration)
+        attrs = _layout_attributes(h5)
+        stored = h5.attrs.get("markerDuration")
+        stored_charges = h5.attrs.get("stateCharges")
+        particles = _particles(h5, group)
+        if particles is None or IMPACTX_SPECIES not in particles:
+            raise FormatError(
+                f"{path} has no ImpactX beam (species {IMPACTX_SPECIES!r})"
+            )
+        beam = particles[IMPACTX_SPECIES]
+        reference = {key: float(np.asarray(beam.attrs[key])) for key in ("mass_ref", "beta_gamma_ref", "s_ref")}  # fmt: skip
+        count = _count(beam)
+        position = _read_vector(beam, "position", count)
+        offset = _read_vector(beam, "positionOffset", count)
+        momentum = _read_vector(beam, "momentum", count)
+        weighting = np.asarray(_read_scalar(beam, "weighting", count), dtype=float)
+        qm = np.asarray(_read_scalar(beam, "qm", count), dtype=float)
+        ids = _read_scalar(beam, "id", count)
+    if duration is None:
+        if stored is None:
+            raise FormatError(
+                f"{path}: no duration; pass duration= to turn the weighting into "
+                "particles per second"
+            )
+        duration = float(stored)
+    mass = reference["mass_ref"]
+    bg_ref = reference["beta_gamma_ref"]
+    gm1_ref = bg_ref**2 / (1.0 + np.sqrt(1.0 + bg_ref**2))
+    gm1 = gm1_ref - bg_ref * momentum["t"]
+    gamma = 1.0 + gm1
+    total = np.sqrt(gm1 * (gm1 + 2.0))  # |p| / (m c)
+    transverse = bg_ref * np.vstack([momentum["x"], momentum["y"]])
+    along = np.sqrt(total**2 - np.sum(transverse**2, axis=0))
+    velocity = _SPEED_OF_LIGHT * np.vstack([along, transverse]) / gamma
+    delay = position["t"] / _SPEED_OF_LIGHT  # relative to the reference particle
+    crossing = np.vstack(
+        [
+            np.full(count, reference["s_ref"]),
+            position["x"] + offset.get("x", 0.0),
+            position["y"] + offset.get("y", 0.0),
+        ]
+    )
+    beamline = crossing - velocity * delay
+    numbers = np.rint(qm * mass / ELEMENTARY_CHARGE).astype(int)
+    states = attrs.get("states")
+    if states is not None and stored_charges is not None:
+        names = {int(n): str(s) for s, n in zip(np.atleast_1d(states), np.atleast_1d(stored_charges), strict=True)}  # fmt: skip
+    else:
+        names = {}
+    for number in np.unique(numbers):
+        sign = "+" if number > 0 else "-"
+        default = {0: "0", 1: "+", -1: "-"}.get(int(number), f"{abs(number)}{sign}")
+        names.setdefault(int(number), default)
+    state = np.array([names[int(n)] for n in numbers])
+    states_list = (
+        [str(s) for s in np.atleast_1d(states)] if states is not None else None
+    )
+    if states_list is None:
+        states_list = [names[n] for n in sorted(names)]
+    order = slice(None)
+    if ids is not None:
+        decoded = _impactx_ids(ids)
+        if np.array_equal(np.sort(decoded), np.arange(1, count + 1)):
+            order = np.argsort(decoded)
+    placement = None
+    if attrs.get("frame") == "machine":
+        placement = Placement.from_attrs(attrs)
+    markers = beam_markers(
+        beamline[:, order],
+        velocity[:, order],
+        (weighting / duration)[order],
+        mass=mass,
+        state=state[order],
+        states=states_list,
+        placement=placement,
+        relativistic=attrs.get("kinetics", "relativistic") != "classical",
+        source=str(attrs.get("source", "")),
+    )
+    for key, value in attrs.items():
+        if key == "states" or key.startswith("placement_"):
+            continue
+        markers.attrs[key] = value
+    return check_beam_markers(markers)
