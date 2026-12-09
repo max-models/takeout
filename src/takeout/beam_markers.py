@@ -116,13 +116,15 @@ _PLACEMENT = ("origin", "direction", "up", "axis_point")
         r"the relativistic form is evaluated as $m |\mathbf v|^2 \gamma^2 / (\gamma + 1)$, exact and without cancellation at low speed",
     ),
 )
-def kinetic_energy(mass: float, velocity: Any, relativistic: bool = False) -> Any:
+def kinetic_energy(
+    mass: float | np.ndarray, velocity: Any, relativistic: bool = False
+) -> Any:
     """Return the kinetic energy (J) of particles of ``mass`` at ``velocity``.
 
     Parameters
     ----------
-    mass : float
-        The mass of one particle, kg.
+    mass : float or ndarray
+        The mass of one particle, kg, or one per particle (``(N,)``).
     velocity : array_like
         ``(3, N)`` velocities, m/s.
     relativistic : bool
