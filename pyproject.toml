@@ -33,6 +33,8 @@ dependencies = [
 optional-dependencies.analysis = [ "plasma-plots>=0.3.0" ]
 # takeout.catalog: the run table (search) and its Parquet file (build_table)
 optional-dependencies.catalog = [ "pandas", "pyarrow" ]
+# takeout.openpmd: the markers as openPMD files in HDF5
+optional-dependencies.openpmd = [ "h5py" ]
 optional-dependencies.dev = [
   "jupyterlab",
   "pre-commit",
@@ -53,8 +55,17 @@ optional-dependencies.docs = [
   "plasma-plots[web]>=0.2.5",
   # the "Run catalogue" example
   "takeout[catalog]",
+  # the openPMD files of the "Beam markers" example
+  "takeout[openpmd]",
 ]
-optional-dependencies.test = [ "pytest", "pytest-cov", "takeout[analysis,catalog]" ]
+optional-dependencies.test = [
+  # tests of takeout.openpmd: the reference implementation (no wheels for 3.10) and the validator
+  "openpmd-api; python_version>='3.11'",
+  "openpmd-validator",
+  "pytest",
+  "pytest-cov",
+  "takeout[analysis,catalog,openpmd]",
+]
 urls.Source = "https://github.com/max-models/takeout"
 scripts.takeout = "takeout.cli:main"
 

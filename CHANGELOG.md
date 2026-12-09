@@ -26,6 +26,23 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   handed to an orbit or hybrid code), in the machine frame without a placement
   (`beam_markers(frame="machine")`). The "Beam markers" example shows both.
 
+- `takeout.openpmd`: the markers as openPMD 1.1.0 files in HDF5, for the codes that read
+  openPMD (ImpactX, WarpX, PIConGPU), written with h5py (the `openpmd` extra).
+  `beam_markers_to_openpmd` writes beam markers as one species per charge state (named by
+  its charge, the state's name in `chargeState`), the `weighting` the particles that pass
+  in `duration` and the record `rate` their number per second; `samples_to_openpmd`
+  writes the marker samples of the output layout, one iteration per record of `t`.
+  `beam_markers_from_openpmd` and `samples_from_openpmd` read them back to the datasets
+  written, and other codes' particles as beam markers or marker samples. The momentum
+  is the physical one, $\gamma m \mathbf v$; the files pass the openPMD validator and
+  read in openPMD-api and plasma-plots' `from_openpmd`. `beam_markers_to_impactx` and
+  `beam_markers_from_impactx` write beam markers in the layout ImpactX loads a beam from
+  (`elements.Source("openPMD", path)`: the phase space relative to a reference particle
+  at a plane, normalised momenta, the reference in the species' attributes) and read
+  ImpactX's beam monitors back as beam markers; checked against ImpactX 26.11, whose
+  monitor file before and after an exact drift is test data. One charge state per file:
+  ImpactX gives every loaded particle the reference particle's charge over mass. A
+  section of the "Beam markers" example.
 - `takeout.beam_markers`: the layout of the markers one beam code hands to the next
   (beamtracer's and picnic's neutrals at the port, read by freeofcharge): `beam_markers`
   builds the dataset (positions, velocities, particles per second, power, charge states,
