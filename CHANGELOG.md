@@ -13,6 +13,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `takeout.openpmd`: the markers as openPMD 1.1.0 files in HDF5, for the codes that read
+  openPMD (ImpactX, WarpX, PIConGPU), written with h5py (the `openpmd` extra).
+  `beam_markers_to_openpmd` writes beam markers as one species per charge state (named by
+  its charge, the state's name in `chargeState`), the `weighting` the particles that pass
+  in `duration` and the record `rate` their number per second; `samples_to_openpmd`
+  writes the marker samples of the output layout, one iteration per record of `t`.
+  `beam_markers_from_openpmd` and `samples_from_openpmd` read them back to the datasets
+  written, and other codes' particles as beam markers or marker samples. The momentum
+  is the physical one, $\gamma m \mathbf v$; the files pass the openPMD validator and
+  read in openPMD-api and plasma-plots' `from_openpmd`. A section of the "Beam markers"
+  example.
 - `takeout.beam_markers`: the layout of the markers one beam code hands to the next
   (beamtracer's and picnic's neutrals at the port, read by freeofcharge): `beam_markers`
   builds the dataset (positions, velocities, particles per second, power, charge states,
