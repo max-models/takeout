@@ -7,11 +7,23 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The beam-marker layout is version 2.0 (`max-models-beam-markers-2.0`): the `mass`
+  attribute holds one particle mass per state, in the order of `states`, so that one
+  dataset carries a positive-ion beam (H⁺, H₂⁺, H₃⁺) and the atoms it leaves.
+  `beam_markers` takes one mass for every state or a mapping of state names to masses;
+  `marker_mass` and `state_mass` read them back. Readers of version 1.0 (one mass) are
+  updated in freeofcharge, beamtracer and picnic.
+
 - `import takeout` no longer loads xarray (and pandas, some 70 MB and half a second per
   process): its modules import it on first use (`takeout._lazy.lazy_module`), so a code
   that never writes or reads a dataset, or an MPI rank that does not, does not pay for it.
 
 ### Added
+
+- Optional variables of the beam markers: `energy_component` (the full-, half- or
+  third-energy component of a positive-ion beam, `ENERGY_COMPONENTS`), and `rho` and
+  `pitch`, the flux label and pitch of fast ions in a plasma (freeofcharge's births,
+  handed to an orbit or hybrid code). The "Beam markers" example shows both.
 
 - `takeout.beam_markers`: the layout of the markers one beam code hands to the next
   (beamtracer's and picnic's neutrals at the port, read by freeofcharge): `beam_markers`
