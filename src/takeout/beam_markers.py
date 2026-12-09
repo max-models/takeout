@@ -43,8 +43,9 @@ vertical, the tokamak's): the point ``(axis_point, 0, 0)`` of the beam axis goes
 ``origin``, the ``x`` axis to ``direction`` and the ``z`` axis to the part of ``up``
 normal to ``direction``. Placed markers carry the placement as the attributes
 ``placement_origin``, ``placement_direction``, ``placement_up`` and
-``placement_axis_point``, so that a reader can go back to the beamline frame, and a
-field of the machine can be sampled along the beamline
+``placement_axis_point``, so that a reader can go back to the beamline frame; markers
+that never were in a beamline (fast ions born in a plasma) are in the machine frame
+without a placement. A field of the machine can be sampled along the beamline
 (:meth:`Placement.field_in_beamline`), e.g. the tokamak's stray field as a field map.
 """
 
@@ -344,8 +345,8 @@ def validate_beam_markers(ds: xr.Dataset) -> list[str]:
         )
         masses = None
     placed = [name for name in _PLACEMENT if f"placement_{name}" in attrs]
-    if attrs.get("frame") == "machine" and len(placed) != len(_PLACEMENT):
-        problems.append("markers in the machine frame need the placement_* attributes")
+    if attrs.get("frame") == "machine" and placed and len(placed) != len(_PLACEMENT):
+        problems.append("the placement_* attributes are incomplete")
     if attrs.get("frame") == "beamline" and placed:
         problems.append("markers in the beamline frame carry no placement")
     if "component" not in ds.coords or [str(c) for c in ds["component"].values] != list(
@@ -487,6 +488,7 @@ def beam_markers(
     rho: Any = None,
     pitch: Any = None,
     placement: Placement | None = None,
+    frame: str = "beamline",
     relativistic: bool = False,
     source: str = "",
 ) -> xr.Dataset:
@@ -518,6 +520,10 @@ def beam_markers(
     placement : Placement, optional
         Where the beamline is in the machine; the markers are then written in the
         machine frame, with the placement in the attributes.
+    frame : str
+        The frame ``position`` and ``velocity`` are given in without a
+        ``placement``: ``"beamline"``, or ``"machine"`` for markers that never were
+        in a beamline (fast ions born in a plasma); then no placement is stored.
     relativistic : bool
         The power with the relativistic kinetic energy.
     source : str
@@ -551,8 +557,12 @@ def beam_markers(
         "mass": masses,
         "states": list(states),
         "kinetics": KINETICS[int(bool(relativistic))],
-        "frame": "beamline",
+        "frame": frame,
     }
+    if frame not in MARKER_FRAMES:
+        raise ValueError(f"frame: {frame!r}, expected one of {MARKER_FRAMES}")
+    if placement is not None and frame != "beamline":
+        raise ValueError("a placement takes markers from the beamline frame")
     if source:
         attrs["source"] = source
     if placement is not None:

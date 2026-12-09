@@ -23,7 +23,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Optional variables of the beam markers: `energy_component` (the full-, half- or
   third-energy component of a positive-ion beam, `ENERGY_COMPONENTS`), and `rho` and
   `pitch`, the flux label and pitch of fast ions in a plasma (freeofcharge's births,
-  handed to an orbit or hybrid code). The "Beam markers" example shows both.
+  handed to an orbit or hybrid code), in the machine frame without a placement
+  (`beam_markers(frame="machine")`). The "Beam markers" example shows both.
 
 - `takeout.beam_markers`: the layout of the markers one beam code hands to the next
   (beamtracer's and picnic's neutrals at the port, read by freeofcharge): `beam_markers`

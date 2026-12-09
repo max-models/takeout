@@ -197,7 +197,7 @@ def test_the_validator_names_every_problem(tmp_path: Path) -> None:
             good.coords,
             {k: v for k, v in good.attrs.items() if k != "states"},
         ),
-        "need the placement": good.assign_attrs(frame="machine"),
+        "are incomplete": good.assign_attrs(frame="machine", placement_axis_point=0.0),
         "carry no placement": good.assign_attrs(placement_axis_point=0.0),
         "component must be": good.assign_coords(component=["a", "b", "c"]),
         "weight: missing": good.drop_vars("weight"),
@@ -300,9 +300,8 @@ def test_the_builder_checks_the_states_and_masses() -> None:
 
 
 def test_fast_ions_in_a_plasma_carry_rho_and_pitch(tmp_path: Path) -> None:
-    placement = Placement([6.0, 0.0, 0.0], [-1.0, 0.0, 0.0])
     births = _markers(
-        placement=placement,
+        frame="machine",
         rho=np.linspace(0.0, 0.9, 7),
         pitch=np.linspace(-1.0, 1.0, 7),
         source="test: births of a deposition",
@@ -311,3 +310,11 @@ def test_fast_ions_in_a_plasma_carry_rho_and_pitch(tmp_path: Path) -> None:
     assert births["rho"].attrs["units"] == "1"
     back = read_beam_markers(write_beam_markers(births, tmp_path / "births.nc"))
     xr.testing.assert_identical(back[["rho", "pitch"]], births[["rho", "pitch"]])
+
+
+def test_the_builder_checks_the_frame() -> None:
+    assert "placement_origin" not in _markers(frame="machine").attrs
+    with pytest.raises(ValueError, match="frame: 'tokamak'"):
+        _markers(frame="tokamak")
+    with pytest.raises(ValueError, match="from the beamline frame"):
+        _markers(frame="machine", placement=Placement([0, 0, 0], [1, 0, 0]))
