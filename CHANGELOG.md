@@ -20,6 +20,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `takeout.analysis.spokes`, moved from picnic's `post_processing.spokes`: `detect_spoke`
+  finds the dominant azimuthal mode of a field over time and follows its phase (spoke
+  count, phase velocity, frequency, amplitude); `conditional_average` and
+  `spoke_modulation` average any quantity over the spoke phase (modulation depth, phase
+  shift, the share of the flux the spoke carries). They work on the output of any code,
+  SAPIC's included. The "Instabilities and waves" example has a section on them.
+
 - Optional variables of the beam markers: `energy_component` (the full-, half- or
   third-energy component of a positive-ion beam, `ENERGY_COMPONENTS`), and `rho` and
   `pitch`, the flux label and pitch of fast ions in a plasma (freeofcharge's births,
