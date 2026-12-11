@@ -715,15 +715,21 @@ def _mark_couplings(
     return out
 
 
-def _rank(mode: GrowingMode) -> tuple[int, float]:
+def _rank(mode: GrowingMode, too_fast: float = 2.0) -> tuple[int, float]:
     """Sort key of the growing modes: linear modes the theory confirms first, fastest first.
 
-    Then the modes the dispersion relation of the measured populations calls stable (numerical,
-    e.g. the cold-beam instability of the grid, or outside the electrostatic model), then the
-    modes driven by nonlinear coupling.
+    Then the modes the dispersion relation of the measured populations calls stable, or that
+    grow more than ``too_fast`` times faster than it allows (numerical, e.g. the cold-beam
+    instability of the grid, noise that a short fit took for growth, or outside the
+    electrostatic model), then the modes driven by nonlinear coupling. A mode growing slower
+    than predicted still counts as confirmed: a fit over part of the linear phase, or a
+    coarse grid, measures less than the theory.
     """
-    stable = bool(mode.predicted.imag <= 1e-9 * abs(mode.predicted))  # False for nan
-    return (2 if mode.name == COUPLED else int(stable), -mode.growth_rate)
+    rate = mode.predicted.imag  # nan without a prediction: no comparison is False
+    unexplained = bool(
+        rate <= 1e-9 * abs(mode.predicted) or mode.growth_rate > too_fast * rate
+    )
+    return (2 if mode.name == COUPLED else int(unexplained), -mode.growth_rate)
 
 
 def _warnings(
