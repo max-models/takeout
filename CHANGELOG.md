@@ -7,6 +7,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `instability_report` ranks a mode that grows more than twice as fast as the dispersion
+  relation of the measured populations allows after the modes the theory confirms, as it
+  ranks the modes the theory calls stable: a short fit of noise at a long wavelength no
+  longer comes first as the fastest instability.
+
 - The beam-marker layout is version 2.0 (`max-models-beam-markers-2.0`): the `mass`
   attribute holds one particle mass per state, in the order of `states`, so that one
   dataset carries a positive-ion beam (H⁺, H₂⁺, H₃⁺) and the atoms it leaves.

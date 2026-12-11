@@ -425,6 +425,18 @@ def test_modes_the_theory_calls_stable_rank_after_the_confirmed_ones() -> None:
     assert [m.mode for m in ranked] == [1, 3, 2, 4]
 
 
+def test_a_mode_growing_much_faster_than_the_theory_allows_ranks_after_the_confirmed_one() -> (
+    None
+):
+    # a picnic run of the Buneman instability: mode 3 grows as predicted, mode 1 at 8 times
+    # its predicted rate
+    confirmed = _mode(3, 0.1357, predicted=complex(1.0, 0.1354))
+    too_fast = _mode(1, 0.28, predicted=complex(0.5, 0.036))
+    slower = _mode(2, 0.05, predicted=complex(0.8, 0.09))
+    ranked = sorted([too_fast, slower, confirmed], key=_rank)
+    assert [m.mode for m in ranked] == [3, 2, 1]
+
+
 def test_the_report_as_a_table() -> None:
     drift, v_t = 5e6, 2e5
     ds = _dataset(
