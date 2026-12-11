@@ -22,6 +22,16 @@ def test_importing_takeout_does_not_load_xarray() -> None:
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
+def test_importing_the_spoke_analysis_does_not_load_xarray() -> None:
+    code = (
+        "import sys\n"
+        "import takeout.analysis.spokes as spokes\n"
+        "assert 'xarray.core' not in sys.modules\n"
+        "spokes.detect_spoke\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
 def test_a_lazy_module_loads_on_first_use() -> None:
     sys.modules.pop("colorsys", None)
     module = lazy_module("colorsys")
